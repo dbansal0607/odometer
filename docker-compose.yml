@@ -14,5 +14,37 @@ services:
       retries: 12
       start_period: 10s
 
+  gateway:
+    image: odometer-api:local
+    build: ./apps/api
+    command: uvicorn gateway:app --host 0.0.0.0 --port 8001
+    volumes: [gatewaydata:/gateway]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/state')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  migrate:
+    image: odometer-api:local
+    build: ./apps/api
+    command: alembic upgrade head
+    environment: &database
+      DATABASE_URL: postgresql+psycopg://odometer_owner:${POSTGRES_PASSWORD}@db/odometer
+    depends_on:
+      db: {condition: service_healthy}
+  api:
+    image: odometer-api:local
+    build: ./apps/api
+    environment:
+      <<: *database
+      ODO_TOKEN: ${ODO_TOKEN:?Run the local setup script}
+      ODO_DEMO_MODE: ${ODO_DEMO_MODE:-true}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      gateway: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
 volumes:
   pgdata:
+  gatewaydata:

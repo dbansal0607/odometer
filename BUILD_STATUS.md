@@ -50,6 +50,10 @@ The assigned sandbox's capabilities, native subscription schedule, invoice final
 | 4 · Integration | Fresh Compose startup, tampered-proof rejection, concurrent close tests, secret scan, end-to-end buyer verification and real hosted test-card payment. |
 | 5 · Submission | Setup guide, three-minute demo, one-page judge summary, troubleshooting and verified milestone report. |
 
-**Next action:** Confirm the team's coding window. Once authorized, implement the signed opening/closing counter and price calculation as the first slice. Attach the proposal for comparison when available. Supply Stripe credentials only through local configuration for Phase 2.
+## Phase 1 · Verified core
+
+The team confirmed permission for advance development on December 11. The scheduled launch was canceled. A separate gateway container owns the signing key and SQLite controller state. PostgreSQL owns enrollment, immutable evidence, contracts, incidents and period state. The offline verifier uses a retained buyer checkpoint.
+
+`docker compose run --rm migrate python -m pytest -q` passed 8 tests against PostgreSQL, including concurrent duplicate acceptance, replay, invalid signatures, missing boundaries, hash and price tampering and append-only enforcement. The signed opening and closing readings produced 870 whole minutes and 4350 cents in the independent verifier. One upstream Starlette test-client deprecation warning. Next milestone is sandbox billing with keyless operation.
 
 **Verified Phase 0 milestone.** Local HEAD and GitHub `refs/heads/main` both returned `a6e3d4b5a3a05ad25114c2532733467b6eef5b58` after the initial push. The subsequent documentation-only commit records that comparison. [Published preparation milestone](https://github.com/dbansal0607/odometer/commit/a6e3d4b5a3a05ad25114c2532733467b6eef5b58)
