@@ -1,6 +1,7 @@
 import hmac
 import json
 import os
+import asyncio
 from contextlib import asynccontextmanager
 
 import httpx
@@ -9,13 +10,29 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import ledger as db
+import payments
 from proof import InvalidEvidence, digest, invoice, require, verify
 
 
 @asynccontextmanager
 async def lifespan(app):
     db.initialize()
-    yield
+    async def poll():
+        while True:
+            await asyncio.sleep(5)
+            try:
+                with db.engine.connect() as c:
+                    pending=db.period(c)["state"]=="SYNC_PENDING"
+                if pending:
+                    await asyncio.to_thread(payments.reconcile)
+            except Exception as exc:
+                import logging
+                logging.getLogger("uvicorn.error").warning("Reconciliation pending (%s)",type(exc).__name__)
+    task=asyncio.create_task(poll())
+    try:
+        yield
+    finally:
+        task.cancel()
 
 
 app = FastAPI(title="Odometer",version="1.0",lifespan=lifespan)
@@ -174,3 +191,29 @@ def proof():
 @app.get("/api/billing/current")
 def billing():
     return dashboard()
+
+
+@app.post("/api/billing/verify",dependencies=[Depends(operator)])
+def verify_proof(body:dict):
+    return verify(body["bundle"],body["anchor"])
+
+
+@app.post("/api/billing/reconcile",dependencies=[Depends(operator)])
+def reconcile():
+    return payments.reconcile()
+
+
+@app.post("/api/billing/finalize",dependencies=[Depends(operator)])
+def finalize():
+    return payments.finalize()
+
+
+@app.post("/api/webhooks/stripe")
+async def webhook(request:Request):
+    return await asyncio.to_thread(payments.event_received,await request.body(),request.headers.get("Stripe-Signature",""))
+
+
+@app.exception_handler(payments.stripe.StripeError)
+async def stripe_error(request, exc):
+    return JSONResponse({"detail":"Stripe request failed. Inspect the sandbox request log and retry reconciliation.",
+                         "request_id":getattr(exc,"request_id",None)}, status_code=502)

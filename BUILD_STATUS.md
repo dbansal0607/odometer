@@ -57,3 +57,9 @@ The team confirmed permission for advance development on December 11. The schedu
 `docker compose run --rm migrate python -m pytest -q` passed 8 tests against PostgreSQL, including concurrent duplicate acceptance, replay, invalid signatures, missing boundaries, hash and price tampering and append-only enforcement. The signed opening and closing readings produced 870 whole minutes and 4350 cents in the independent verifier. One upstream Starlette test-client deprecation warning. Next milestone is sandbox billing with keyless operation.
 
 **Verified Phase 0 milestone.** Local HEAD and GitHub `refs/heads/main` both returned `a6e3d4b5a3a05ad25114c2532733467b6eef5b58` after the initial push. The subsequent documentation-only commit records that comparison. [Published preparation milestone](https://github.com/dbansal0607/odometer/commit/a6e3d4b5a3a05ad25114c2532733467b6eef5b58)
+
+## Phase 2 · Controlled-close integration
+
+Phase 1 push verified at `e19c156444ffe27d74ebb194f8a311305c7561e1`. Implemented the controlled-close route with the official Stripe Python SDK 14.1.0 and its 2025-12-15.clover API version. The outbox retains identifiers, tracks attempts and bounds retries. The worker waits for meter aggregation, validates invoice lines and amounts, then allows explicit finalization. A matching signed webhook and retrieved card payment drive collection status.
+
+The PostgreSQL suite passed 13 tests, including mocked Stripe reconciliation, webhook signatures, idempotency, stale sends and out-of-order events. This is SDK integration with mocked Stripe responses. Sandbox credentials, hosted payment and delivery from an actual Stripe event are externally unverified. Native subscription timing is unqualified. The selected route is manually composed invoicing after a genuine meter reconciliation.
