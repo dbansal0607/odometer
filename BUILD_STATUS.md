@@ -52,4 +52,4 @@ The assigned sandbox's capabilities, native subscription schedule, invoice final
 
 **Next action:** Confirm the team's coding window. Once authorized, implement the signed opening/closing counter and price calculation as the first slice. Attach the proposal for comparison when available. Supply Stripe credentials only through local configuration for Phase 2.
 
-**Most recent verified commit:** No commit existed at initial audit. Record the Phase 0 commit after verifying the remote ref.
+**Verified Phase 0 milestone.** Local HEAD and GitHub `refs/heads/main` both returned `a6e3d4b5a3a05ad25114c2532733467b6eef5b58` after the initial push. The subsequent documentation-only commit records that comparison. [Published preparation milestone](https://github.com/dbansal0607/odometer/commit/a6e3d4b5a3a05ad25114c2532733467b6eef5b58)
