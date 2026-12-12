@@ -36,6 +36,7 @@ import {
   YAxis,
 } from "recharts";
 import Machine from "./Machine";
+import { initSandbox, runSandboxAction, SANDBOX_KEY } from "./sandbox";
 const nav = [
   { id: "overview", name: "Overview", icon: LayoutDashboard },
   { id: "machine", name: "Machine Studio", icon: Box },
@@ -54,7 +55,7 @@ const title: Record<string, string> = {
   billing: "Billing & evidence",
   buyer: "Buyer invoice",
 };
-type RecordEntry = {
+export type RecordEntry = {
   sequence: number;
   observed_at: string;
   counter_seconds: number;
@@ -186,13 +187,36 @@ export default function Console({
     [proof, setProof] = useState<File | null>(null),
     [operatorAuth, setOperatorAuth] = useState(""),
     [authPrompt, setAuthPrompt] = useState(false),
-    [operatorPass, setOperatorPass] = useState("");
+    [operatorPass, setOperatorPass] = useState(""),
+    [isLocal, setIsLocal] = useState(true),
+    [sandbox, setSandbox] = useState<Dashboard | null>(null);
   const loadingRef = useRef(false);
   const hasDataRef = useRef(Boolean(initial));
   const failCountRef = useRef(0);
   useEffect(() => {
     hasDataRef.current = Boolean(d);
   }, [d]);
+  useEffect(() => {
+    const local = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+    setIsLocal(local);
+    if (!local) {
+      try {
+        const saved = sessionStorage.getItem(SANDBOX_KEY);
+        if (saved) setSandbox(JSON.parse(saved) as Dashboard);
+      } catch {
+        // Ignore storage parse errors
+      }
+    }
+  }, []);
+  function saveSandbox(next: Dashboard | null) {
+    setSandbox(next);
+    try {
+      if (next) sessionStorage.setItem(SANDBOX_KEY, JSON.stringify(next));
+      else sessionStorage.removeItem(SANDBOX_KEY);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
   const load = useCallback(async (withRetries = false) => {
     if (loadingRef.current) return;
     loadingRef.current = true;
@@ -237,13 +261,30 @@ export default function Console({
     details = false,
     authOverride?: string,
   ) {
+    const auth = authOverride ?? operatorAuth;
+    const sandboxPath =
+      path === "service/enroll" ||
+      path.startsWith("simulator/") ||
+      path === "billing/close-period";
+    if (!isLocal && !auth && sandboxPath && d) {
+      const seed = sandbox ?? initSandbox(d);
+      const out = runSandboxAction(seed, path, body as Record<string, unknown>);
+      saveSandbox(out.next);
+      if (out.error) {
+        setResult("Error: " + out.error);
+      } else if (details && out.details) {
+        setResult(JSON.stringify(out.details, null, 2));
+      } else {
+        setResult(out.result);
+      }
+      return;
+    }
     setBusy(true);
     setResult("");
     try {
       const hdrs: Record<string, string> = {
         "Content-Type": "application/json",
       };
-      const auth = authOverride ?? operatorAuth;
       if (auth) hdrs.Authorization = auth;
       const r = await fetchTimed(
         "/api/" + path,
@@ -314,27 +355,28 @@ export default function Console({
       {label}
     </button>
   );
-  const month = d
-    ? new Date(d.starts * 1000).toLocaleDateString("en-US", {
+  const view = sandbox && section !== "buyer" ? sandbox : d;
+  const month = view
+    ? new Date(view.starts * 1000).toLocaleDateString("en-US", {
         month: "long",
         year: "numeric",
         timeZone: "UTC",
       })
     : "…";
-  const art = d && (
+  const art = view && (
     <section className="twin">
       <div className="panelhead">
         <div className="eyebrow">DIGITAL TWIN</div>
-        <Badge active={d.running}>{d.running ? "Running" : "Standby"}</Badge>
+        <Badge active={view.running}>{view.running ? "Running" : "Standby"}</Badge>
       </div>
       <h2>
         CNC-001 <span>/ Vertical mill</span>
       </h2>
-      <Machine running={d.running} />
+      <Machine running={view.running} />
       <div className="twinbar">
         <span>
           <CircuitBoard size={15} /> GW-001 ·{" "}
-          {d.connected ? "Connected" : "Disconnected"}
+          {view.connected ? "Connected" : "Disconnected"}
         </span>
         {section !== "machine" && (
           <Link href="/machine">
@@ -344,11 +386,11 @@ export default function Console({
       </div>
     </section>
   );
-  const evidence = d && (
+  const evidence = view && (
     <section className="panel">
       <div className="panelhead">
         <h2>Evidence stream</h2>
-        <span className="mono">{d.count} accepted</span>
+        <span className="mono">{view.count} accepted</span>
       </div>
       <table>
         <thead>
@@ -360,7 +402,7 @@ export default function Console({
           </tr>
         </thead>
         <tbody>
-          {d.recent.map((r) => (
+          {view.recent.map((r) => (
             <tr key={r.sequence}>
               <td className="mono">#{String(r.sequence).padStart(4, "0")}</td>
               <td>{r.observed_at.replace("T", " ").slice(5, 16)}</td>
@@ -372,64 +414,64 @@ export default function Console({
       </table>
     </section>
   );
-  const billing = d && (
+  const billing = view && (
     <section className="panel">
       <div className="panelhead">
         <h2>Invoice calculation</h2>
-        <Badge>{d.state.replaceAll("_", " ")}</Badge>
+        <Badge>{view.state.replaceAll("_", " ")}</Badge>
       </div>
-      <Line name="Monthly service" value={money(d.terms.base_cents)} />
-      <Line name="Signed opening counter" value={d.opening_counter.toLocaleString("en-US")+" s"}/>
-      <Line name={d.state==="OPEN"?"Latest signed counter":"Signed closing counter"} value={d.verified.toLocaleString("en-US")+" s"}/>
-      <Line name="Included usage" value={d.terms.included_minutes + " min"} />
+      <Line name="Monthly service" value={money(view.terms.base_cents)} />
+      <Line name="Signed opening counter" value={view.opening_counter.toLocaleString("en-US")+" s"}/>
+      <Line name={view.state==="OPEN"?"Latest signed counter":"Signed closing counter"} value={view.verified.toLocaleString("en-US")+" s"}/>
+      <Line name="Included usage" value={view.terms.included_minutes + " min"} />
       <Line
         name="Additional verified usage"
         value={
-          d.calculation.overage_minutes +
+          view.calculation.overage_minutes +
           " min × " +
-          money(d.terms.cents_per_minute)
+          money(view.terms.cents_per_minute)
         }
       />
-      <Line name="Expected total" value={money(d.calculation.total_cents)} />
+      <Line name="Expected total" value={money(view.calculation.total_cents)} />
       <Line
         name="Stripe meter"
         value={
-          d.stripe.aggregated_minutes === undefined
+          view.stripe.aggregated_minutes === undefined
             ? "Awaiting reconciliation"
-            : d.stripe.aggregated_minutes + " min"
+            : view.stripe.aggregated_minutes + " min"
         }
       />
       <Line
         name="Stripe invoice"
-        value={d.stripe.invoice || "Awaiting draft"}
+        value={view.stripe.invoice || "Awaiting draft"}
       />
       <Line
         name="Stripe total"
         value={
-          d.stripe.actual_cents === undefined
+          view.stripe.actual_cents === undefined
             ? "—"
-            : money(d.stripe.actual_cents)
+            : money(view.stripe.actual_cents)
         }
       />
       <Line
         name="Collection status"
         value={
-          d.state === "PAID"
+          view.state === "PAID"
             ? "Paid · Verified by webhook"
-            : d.state === "FINALIZED"
+            : view.state === "FINALIZED"
               ? "Awaiting buyer payment"
-              : d.state === "DRAFT"
+              : view.state === "DRAFT"
                 ? "Draft reconciled · Ready to finalize"
-                : d.state === "EVIDENCE_VERIFIED"
+                : view.state === "EVIDENCE_VERIFIED"
                   ? "Evidence frozen · Ready for Stripe"
-                  : d.state.replaceAll("_", " ")
+                  : view.state.replaceAll("_", " ")
         }
       />
-      {d.stripe.reason && <p role="alert">{d.stripe.reason}</p>}
-      {d.stripe.hosted_url && (
+      {view.stripe.reason && <p role="alert">{view.stripe.reason}</p>}
+      {view.stripe.hosted_url && (
         <a
           className="button primary"
-          href={d.stripe.hosted_url}
+          href={view.stripe.hosted_url}
           target="_blank"
           rel="noreferrer"
         >
@@ -531,16 +573,39 @@ export default function Console({
               {err} {btn("Retry", () => void load(true))}
             </div>
           )}
-          {!d && !err && <p aria-live="polite">Loading machine state…</p>}
-          {d && (
+          {!view && !err && <p aria-live="polite">Loading machine state…</p>}
+          {view && sandbox && section !== "buyer" && (
+            <div className="sandboxbar">
+              <span>
+                <b>Interactive judge sandbox</b> — Isolated in this browser
+                session; the verified Stripe ledger remains untouched.
+              </span>
+              <div className="actions">
+                <button
+                  onClick={() => d && saveSandbox(initSandbox(d))}
+                >
+                  Reset sandbox
+                </button>
+                <button
+                  onClick={() => {
+                    saveSandbox(null);
+                    setResult("");
+                  }}
+                >
+                  Exit sandbox
+                </button>
+              </div>
+            </div>
+          )}
+          {view && (
             <>
               {section === "plans" && (
                 <div className="grid">
                   <section className="panel">
                     <div className="panelhead">
                       <h2>CNC Care Pro</h2>
-                      <Badge active={d.enrolled}>
-                        {d.enrolled ? "Active service" : "Available"}
+                      <Badge active={view.enrolled}>
+                        {view.enrolled ? "Active service" : "Available"}
                       </Badge>
                     </div>
                     <p>
@@ -550,18 +615,18 @@ export default function Console({
                     </p>
                     <Line
                       name="Monthly service"
-                      value={money(d.terms.base_cents)}
+                      value={money(view.terms.base_cents)}
                     />
                     <Line
                       name="Included operating minutes"
-                      value={d.terms.included_minutes}
+                      value={view.terms.included_minutes}
                     />
                     <Line
                       name="Each additional minute"
-                      value={money(d.terms.cents_per_minute)}
+                      value={money(view.terms.cents_per_minute)}
                     />
                     <div className="actions">
-                      {d.enrolled ? (
+                      {view.enrolled ? (
                         <Link className="button primary" href="/machine">
                           Open Machine Studio
                         </Link>
@@ -570,7 +635,7 @@ export default function Console({
                           "Activate CNC Care Pro",
                           () =>
                             act("service/enroll", {
-                              contract_fingerprint: d.contract,
+                              contract_fingerprint: view.contract,
                             }),
                           false,
                           true,
@@ -584,18 +649,18 @@ export default function Console({
                   <section className="twin">
                     <div className="panelhead">
                       <div className="eyebrow">COVERED EQUIPMENT</div>
-                      <Badge active={d.running}>
-                        {d.running ? "Running" : "Standby"}
+                      <Badge active={view.running}>
+                        {view.running ? "Running" : "Standby"}
                       </Badge>
                     </div>
                     <h2>
                       CNC-001 <span>/ Vertical mill</span>
                     </h2>
-                    <Machine running={d.running} />
+                    <Machine running={view.running} />
                     <div className="twinbar">
                       <span>
                         <CircuitBoard size={15} /> GW-001 ·{" "}
-                        {d.connected ? "Connected" : "Disconnected"}
+                        {view.connected ? "Connected" : "Disconnected"}
                       </span>
                       <Link href="/contract">
                         Contract terms <ArrowRight size={14} />
@@ -630,23 +695,23 @@ export default function Console({
                   <div className="stats">
                     <Stat
                       label="Verified usage"
-                      value={d.calculation.minutes + " min"}
+                      value={view.calculation.minutes + " min"}
                       foot="Active spindle time"
                       icon={Clock3}
                     />
                     <Stat
                       label={
-                        d.state === "OPEN"
+                        view.state === "OPEN"
                           ? "Projected invoice"
                           : "Verified invoice"
                       }
-                      value={money(d.calculation.total_cents)}
+                      value={money(view.calculation.total_cents)}
                       foot="USD · current period"
                       icon={Wallet}
                     />
                     <Stat
                       label="Signed readings"
-                      value={String(d.count)}
+                      value={String(view.count)}
                       foot="Accepted by the evidence ledger"
                       icon={ShieldCheck}
                     />
@@ -663,33 +728,33 @@ export default function Console({
                         name="Service plan"
                         value={
                           "CNC Care Pro · " +
-                          (d.enrolled ? "Active" : "Available")
+                          (view.enrolled ? "Active" : "Available")
                         }
                       />
                       <Line name="Billing period" value={month} />
                       <Line
                         name="Service allowance"
                         value={
-                          d.terms.included_minutes +
+                          view.terms.included_minutes +
                           " min (" +
-                          money(d.terms.base_cents) +
+                          money(view.terms.base_cents) +
                           " + " +
-                          money(d.terms.cents_per_minute) +
+                          money(view.terms.cents_per_minute) +
                           "/min)"
                         }
                       />
                       <Line
                         name="Period status"
-                        value={d.state.replaceAll("_", " ")}
+                        value={view.state.replaceAll("_", " ")}
                       />
                       <Line
                         name="Stripe"
                         value={
-                          d.stripe.invoice
-                            ? d.state.replaceAll("_", " ") +
+                          view.stripe.invoice
+                            ? view.state.replaceAll("_", " ") +
                               " · " +
-                              d.stripe.invoice
-                            : d.stripe_configured
+                              view.stripe.invoice
+                            : view.stripe_configured
                               ? "Sandbox configured"
                               : "Setup required"
                         }
@@ -698,7 +763,7 @@ export default function Console({
                         <Link className="textlink" href="/billing">
                           View billing &amp; evidence <ArrowRight size={15} />
                         </Link>
-                        {!d.enrolled && (
+                        {!view.enrolled && (
                           <Link className="textlink" href="/plans">
                             Activate CNC Care Pro <ArrowRight size={15} />
                           </Link>
@@ -709,7 +774,7 @@ export default function Console({
                   {evidence}
                   <div className="bottomline">
                     <Activity size={15} />
-                    {d.incidents.length} recent security events{" "}
+                    {view.incidents.length} recent security events{" "}
                     <Link href="/trust">Inspect playground →</Link>
                   </div>
                 </>
@@ -720,28 +785,32 @@ export default function Console({
                     {art}
                     <section className="panel">
                       <h2>Controller</h2>
-                      <Line name="Virtual date" value={date(d.clock)} />
+                      <Line name="Virtual date" value={date(view.clock)} />
                       <Line
                         name="Lifetime counter"
-                        value={d.physical.toLocaleString("en-US") + " s"}
+                        value={view.physical.toLocaleString("en-US") + " s"}
                       />
                       <Line
                         name="Unobserved runtime"
-                        value={d.physical - d.verified + " s"}
+                        value={view.physical - view.verified + " s"}
                       />
                       <div className="actions">
                         {btn(
-                          d.running ? "Stop spindle" : "Start spindle",
+                          view.running ? "Stop spindle" : "Start spindle",
                           () =>
-                            act("simulator/" + (d.running ? "stop" : "start")),
+                            act(
+                              "simulator/" + (view.running ? "stop" : "start"),
+                            ),
                           false,
                           true,
                         )}
-                        {btn(d.connected ? "Disconnect" : "Reconnect", () =>
-                          act(
-                            "simulator/" +
-                              (d.connected ? "disconnect" : "reconnect"),
-                          ),
+                        {btn(
+                          view.connected ? "Disconnect" : "Reconnect",
+                          () =>
+                            act(
+                              "simulator/" +
+                                (view.connected ? "disconnect" : "reconnect"),
+                            ),
                         )}
                       </div>
                       <label>
@@ -764,7 +833,7 @@ export default function Console({
                         {btn(
                           "Emit signed reading",
                           () => act("simulator/snapshot"),
-                          !d.connected,
+                          !view.connected,
                         )}
                       </div>
                     </section>
@@ -773,7 +842,7 @@ export default function Console({
                     <h2>Recent cumulative runtime</h2>
                     <div style={{ height: 160 }}>
                       <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart data={[...d.recent].reverse()}>
+                        <AreaChart data={[...view.recent].reverse()}>
                           <XAxis dataKey="sequence" />
                           <YAxis domain={["dataMin", "dataMax"]} width={75} />
                           <Tooltip />
@@ -789,7 +858,7 @@ export default function Console({
                     </div>
                     <Line
                       name="Last accepted signature"
-                      value={<code>{d.recent[0]?.signature}</code>}
+                      value={<code>{view.recent[0]?.signature}</code>}
                     />
                   </section>
                   {evidence}
@@ -800,25 +869,25 @@ export default function Console({
                   <section className="panel">
                     <div className="panelhead">
                       <h2>Monitoring & maintenance</h2>
-                      <Badge>Version {d.terms.version}</Badge>
+                      <Badge>Version {view.terms.version}</Badge>
                     </div>
                     <Line name="Manufacturer" value="Precision CNC India" />
                     <Line name="Customer" value="Dubai Precision Works" />
                     <Line
                       name="Monthly service fee"
-                      value={money(d.terms.base_cents)}
+                      value={money(view.terms.base_cents)}
                     />
                     <Line
                       name="Included minutes"
-                      value={d.terms.included_minutes}
+                      value={view.terms.included_minutes}
                     />
                     <Line
                       name="Additional minute"
-                      value={money(d.terms.cents_per_minute)}
+                      value={money(view.terms.cents_per_minute)}
                     />
                     <Line
                       name="Current projection"
-                      value={money(d.calculation.total_cents)}
+                      value={money(view.calculation.total_cents)}
                     />
                   </section>
                   <section className="panel">
@@ -826,16 +895,16 @@ export default function Console({
                     <p>
                       Both month boundaries require a signed counter. Within the
                       period, a verified reading can recover up to{" "}
-                      {d.terms.max_gap_seconds / 3600} hours across a gap.
+                      {view.terms.max_gap_seconds / 3600} hours across a gap.
                     </p>
                     <p>
                       Whole minutes are priced once at close. Remaining seconds
                       are recorded and waived.
                     </p>
                     <h3>Contract fingerprint</h3>
-                    <code>{d.contract}</code>
+                    <code>{view.contract}</code>
                     <h3>Device key fingerprint</h3>
-                    <code>{d.identity.public_key_fingerprint}</code>
+                    <code>{view.identity.public_key_fingerprint}</code>
                   </section>
                 </div>
               )}
@@ -858,7 +927,7 @@ export default function Console({
                           "Run check",
                           () =>
                             act("simulator/scenario", { scenario: key }, true),
-                          !d.connected && key !== "invoice-mismatch",
+                          !view.connected && key !== "invoice-mismatch",
                         )}
                       </div>
                     ))}
@@ -869,10 +938,10 @@ export default function Console({
                   </section>
                   <section className="panel">
                     <h2>Security events</h2>
-                    {!d.incidents.length ? (
+                    {!view.incidents.length ? (
                       <p>No rejected readings recorded.</p>
                     ) : (
-                      d.incidents.map((i) => (
+                      view.incidents.map((i) => (
                         <Line
                           key={i.id}
                           name={"#" + i.id + " · " + i.reason}
@@ -894,21 +963,29 @@ export default function Console({
                         Verify the closed period against that saved file.
                       </p>
                       <div className="actions">
-                        <a
-                          download="anchor.json"
-                          className="button"
-                          href="/api/billing/current/anchor"
-                        >
-                          <ArrowDownToLine size={15} /> Save checkpoint
-                        </a>
-                        {d.state !== "OPEN" && (
-                          <a
-                            download="proof.json"
-                            className="button"
-                            href="/api/billing/current/proof"
-                          >
-                            <ArrowDownToLine size={15} /> Download proof
-                          </a>
+                        {sandbox && section === "billing" ? (
+                          <Link className="button" href="/buyer">
+                            Open Buyer View for live proof verification
+                          </Link>
+                        ) : (
+                          <>
+                            <a
+                              download="anchor.json"
+                              className="button"
+                              href="/api/billing/current/anchor"
+                            >
+                              <ArrowDownToLine size={15} /> Save checkpoint
+                            </a>
+                            {view.state !== "OPEN" && (
+                              <a
+                                download="proof.json"
+                                className="button"
+                                href="/api/billing/current/proof"
+                              >
+                                <ArrowDownToLine size={15} /> Download proof
+                              </a>
+                            )}
+                          </>
                         )}
                       </div>
                       <label>
@@ -952,8 +1029,8 @@ export default function Console({
                     <section className="panel">
                       <h2>Period controls</h2>
                       <p>
-                        {d.stripe_configured
-                          ? "Controlled close uses real Stripe sandbox objects."
+                        {view.stripe_configured
+                          ? "Controlled close uses real Stripe sandbox objects. Stripe reconciliation and finalization require operator sign-in on public deployments."
                           : "Stripe requires a sandbox key. Local proof and pricing are available."}
                       </p>
                       <div className="actions">
@@ -963,34 +1040,35 @@ export default function Console({
                             act("simulator/scenario", {
                               scenario: "reference",
                             }),
-                          d.state !== "OPEN",
+                          view.state !== "OPEN",
                           true,
                         )}
                         {btn(
                           "Close period",
                           () => act("billing/close-period"),
-                          d.state !== "OPEN",
+                          view.state !== "OPEN",
                         )}
                         {btn(
                           "Reconcile Stripe",
                           () => act("billing/reconcile"),
-                          !d.stripe_configured ||
+                          !view.stripe_configured ||
                             !["EVIDENCE_VERIFIED", "SYNC_PENDING"].includes(
-                              d.state,
-                            ),
+                              view.state,
+                            ) ||
+                            Boolean(sandbox),
                         )}
                         {btn(
                           "Finalize invoice",
                           () => act("billing/finalize"),
-                          d.state !== "DRAFT",
+                          view.state !== "DRAFT" || Boolean(sandbox),
                         )}
                       </div>
                     </section>
                   )}
                   <section className="panel">
                     <h2>Payment activity</h2>
-                    {d.webhook.length ? (
-                      d.webhook.map((e) => (
+                    {view.webhook.length ? (
+                      view.webhook.map((e) => (
                         <Line key={e.id} name={e.kind} value={e.result} />
                       ))
                     ) : (
