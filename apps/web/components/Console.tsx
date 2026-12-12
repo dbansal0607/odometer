@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownToLine,
@@ -61,7 +61,7 @@ type RecordEntry = {
   signature: string;
   previous_hash: string;
 };
-type Dashboard = {
+export type Dashboard = {
   enrolled: boolean;
   opening_counter: number;
   state: string;
@@ -156,8 +156,27 @@ function Stat({
     </div>
   );
 }
-export default function Console({ section }: { section: string }) {
-  const [d, setD] = useState<Dashboard>(),
+async function fetchTimed(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 8000,
+): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export default function Console({
+  section,
+  initial,
+}: {
+  section: string;
+  initial?: Dashboard;
+}) {
+  const [d, setD] = useState<Dashboard | undefined>(initial),
     [err, setErr] = useState(""),
     [busy, setBusy] = useState(false),
     [result, setResult] = useState(""),
@@ -168,22 +187,50 @@ export default function Console({ section }: { section: string }) {
     [operatorAuth, setOperatorAuth] = useState(""),
     [authPrompt, setAuthPrompt] = useState(false),
     [operatorPass, setOperatorPass] = useState("");
-  const load = useCallback(async () => {
+  const loadingRef = useRef(false);
+  const hasDataRef = useRef(Boolean(initial));
+  const failCountRef = useRef(0);
+  useEffect(() => {
+    hasDataRef.current = Boolean(d);
+  }, [d]);
+  const load = useCallback(async (withRetries = false) => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    const attempts = withRetries ? 3 : 1;
     try {
-      const r = await fetch("/api/dashboard", { cache: "no-store" });
-      if (!r.ok)
-        throw Error("The API is unavailable. Check the local Docker services.");
-      setD(await r.json());
-      setErr("");
-    } catch (e) {
-      setErr(String(e));
+      for (let i = 0; i < attempts; i++) {
+        try {
+          const r = await fetchTimed("/api/dashboard", { cache: "no-store" }, 8000);
+          if (!r.ok)
+            throw Error("The API returned HTTP " + r.status + ". Click Retry or check local Docker services.");
+          setD(await r.json());
+          setErr("");
+          failCountRef.current = 0;
+          return;
+        } catch (e) {
+          const isAbort = e instanceof Error && e.name === "AbortError";
+          const msg = isAbort
+            ? "Request timed out while loading machine state. Check connectivity and click Retry."
+            : e instanceof Error
+              ? e.message
+              : String(e);
+          if (i < attempts - 1) {
+            await new Promise((res) => setTimeout(res, 800 * (i + 1)));
+            continue;
+          }
+          failCountRef.current += 1;
+          if (!hasDataRef.current || failCountRef.current >= 3) setErr(msg);
+        }
+      }
+    } finally {
+      loadingRef.current = false;
     }
   }, []);
   useEffect(() => {
-    void load();
-    const id = setInterval(load, 5000);
+    void load(!initial);
+    const id = setInterval(() => void load(false), 5000);
     return () => clearInterval(id);
-  }, [load]);
+  }, [load, initial]);
   async function act(
     path: string,
     body: object = {},
@@ -198,11 +245,15 @@ export default function Console({ section }: { section: string }) {
       };
       const auth = authOverride ?? operatorAuth;
       if (auth) hdrs.Authorization = auth;
-      const r = await fetch("/api/" + path, {
-        method: "POST",
-        headers: hdrs,
-        body: JSON.stringify(body),
-      });
+      const r = await fetchTimed(
+        "/api/" + path,
+        {
+          method: "POST",
+          headers: hdrs,
+          body: JSON.stringify(body),
+        },
+        30000,
+      );
       const data = await r.json();
       if (r.status === 401) {
         setAuthPrompt(true);
@@ -211,7 +262,8 @@ export default function Console({ section }: { section: string }) {
       if (!r.ok) throw Error(data.detail || "Request failed");
       setAuthPrompt(false);
       if (details) {
-        const after: Dashboard = await (await fetch("/api/dashboard")).json();
+        const afterRes = await fetchTimed("/api/dashboard", { cache: "no-store" }, 8000);
+        const after: Dashboard = await afterRes.json();
         setResult(
           JSON.stringify(
             {
@@ -238,9 +290,13 @@ export default function Console({ section }: { section: string }) {
               : "Saved"),
         );
     } catch (e) {
-      setResult(String(e));
+      setResult(
+        e instanceof Error && e.name === "AbortError"
+          ? "Request timed out. Check tunnel or network connectivity and try again."
+          : String(e),
+      );
     } finally {
-      await load();
+      await load(false);
       setBusy(false);
     }
   }
@@ -308,7 +364,7 @@ export default function Console({ section }: { section: string }) {
             <tr key={r.sequence}>
               <td className="mono">#{String(r.sequence).padStart(4, "0")}</td>
               <td>{r.observed_at.replace("T", " ").slice(5, 16)}</td>
-              <td>{r.counter_seconds.toLocaleString()} s</td>
+              <td>{r.counter_seconds.toLocaleString("en-US")} s</td>
               <td className="ok">Signed</td>
             </tr>
           ))}
@@ -323,8 +379,8 @@ export default function Console({ section }: { section: string }) {
         <Badge>{d.state.replaceAll("_", " ")}</Badge>
       </div>
       <Line name="Monthly service" value={money(d.terms.base_cents)} />
-      <Line name="Signed opening counter" value={d.opening_counter.toLocaleString()+" s"}/>
-      <Line name={d.state==="OPEN"?"Latest signed counter":"Signed closing counter"} value={d.verified.toLocaleString()+" s"}/>
+      <Line name="Signed opening counter" value={d.opening_counter.toLocaleString("en-US")+" s"}/>
+      <Line name={d.state==="OPEN"?"Latest signed counter":"Signed closing counter"} value={d.verified.toLocaleString("en-US")+" s"}/>
       <Line name="Included usage" value={d.terms.included_minutes + " min"} />
       <Line
         name="Additional verified usage"
@@ -411,6 +467,7 @@ export default function Console({ section }: { section: string }) {
               className={section === id ? "selected" : ""}
               aria-current={section === id ? "page" : undefined}
               href={id === "overview" ? "/" : "/" + id}
+              prefetch={false}
               onClick={() => setMobile(false)}
             >
               <I size={17} />
@@ -471,7 +528,7 @@ export default function Console({ section }: { section: string }) {
           </p>
           {err && (
             <div role="alert" className="notice">
-              {err} {btn("Retry", load)}
+              {err} {btn("Retry", () => void load(true))}
             </div>
           )}
           {!d && !err && <p aria-live="polite">Loading machine state…</p>}
@@ -666,7 +723,7 @@ export default function Console({ section }: { section: string }) {
                       <Line name="Virtual date" value={date(d.clock)} />
                       <Line
                         name="Lifetime counter"
-                        value={d.physical.toLocaleString() + " s"}
+                        value={d.physical.toLocaleString("en-US") + " s"}
                       />
                       <Line
                         name="Unobserved runtime"
@@ -695,7 +752,7 @@ export default function Console({ section }: { section: string }) {
                         >
                           {[35, 60, 600, 3600, 52200, 86400].map((s) => (
                             <option key={s} value={s}>
-                              {s.toLocaleString()} seconds
+                              {s.toLocaleString("en-US")} seconds
                             </option>
                           ))}
                         </select>
