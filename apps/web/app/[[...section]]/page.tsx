@@ -7,7 +7,7 @@ export default async function Page({
 }) {
   const slug = (await params).section?.join("/") || "overview";
   if (
-    !["overview", "machine", "contract", "trust", "billing", "buyer"].includes(
+    !["overview", "machine", "plans", "contract", "trust", "billing", "buyer"].includes(
       slug,
     )
   )

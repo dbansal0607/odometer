@@ -1,0 +1,19 @@
+name: Odometer checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare local credentials
+        run: python3 scripts/setup.py
+      - name: Build API and production web images
+        run: docker compose build migrate web
+      - name: Run PostgreSQL and mocked Stripe tests
+        run: docker compose run --rm migrate python -m pytest -q
+      - name: Verify application startup
+        run: |
+          docker compose up -d --wait
+          curl --fail --retry 8 --retry-connrefused http://localhost:3000/api/dashboard

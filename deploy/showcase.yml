@@ -1,0 +1,14 @@
+services:
+  edge:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    environment:
+      SHOWCASE_HOST: ${SHOWCASE_HOST:-unconfigured.invalid}
+    volumes:
+      - ./deploy/showcase.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on: [web]
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --protocol http2 --url http://edge:8080
+    depends_on: [edge]

@@ -1,6 +1,6 @@
 # Odometer build status
 
-**December 12, 2026 · Local product verified, sandbox collection pending**
+**December 12, 2026 · Public showcase paid ($43.50 verified) and fresh staging demo ready**
 
 The dated sections below preserve milestone results. The latest local rehearsal covers the operator console, signed evidence, PostgreSQL, billing calculation and independent verifier. See [engineering instructions](AGENTS.md) and [architecture decisions](docs/architecture.md).
 
@@ -81,3 +81,10 @@ This public surface is a preparation page. The registered webhook has not yet ve
 The organizer build session was confirmed open. The new test credential could list customers, products, prices, meters, subscriptions and invoices. The old customer and webhook both returned resource_missing. A new isolated Compose project has separate PostgreSQL and signer volumes, new local secrets and a new signed webhook destination. Fourteen backend tests passed, including an account-switch regression. Activated CNC Care Pro for the new period, rejected a forged reading, deduplicated a replay and independently recomputed 870 minutes and 4350 cents.
 
 Stripe accepted the meter event and returned a real aggregate of 870. The application created, reconciled and finalized sandbox invoice `in_1Uli218ey68in3P0AXq4KOKF` for USD 43.50. The signed invoice.created and invoice.finalized deliveries reached the matching period. This is controlled-close billing. Payment is tracked separately from finalization.
+
+## December 12 · Handover verification and competition release
+
+- **Preserved paid showcase (`odo-showcase`)**: Confirmed sandbox invoice `in_1Uli218ey68in3P0AXq4KOKF` is genuinely `paid` (`total: 4350`, `amount_paid: 4350`, `currency: usd`, `livemode: False`), backed by `inpay_1Uli2F8ey68in3P0z6TTRaxg` (test Visa ending `4242`), Stripe Billing Meter aggregate `870`, and signed webhook `evt_1Uli8p8ey68in3P0woyxUkfE` (`invoice.paid`). Independent offline verification of `.secrets/c6d708b8-0c03-4f97-b8dd-4f7146194385/proof.json` against `anchor.json` recomputed `870` minutes and `4350` cents both via `apps/api/proof.py` and in the public Buyer View.
+- **Fresh staging run (`odo-stage`)**: Isolated run (`80f76ed6-52a9-4089-8f0b-3506ea70ee7a`) remains in `OPEN` state at `3,600,000 s` with its own Stripe customer (`cus_VnIlV3qPIHOsFB`), product (`prod_VnIlwkrGm9EoDs`), sum meter (`mtr_test_61Vv67PyXBpSalBaC418ey68in3P0F3w`), webhook endpoint (`we_1Uli9p8ey68in3P0XKFM0RA7`), and saved opening checkpoint in `.secrets/80f76ed6-52a9-4089-8f0b-3506ea70ee7a/anchor.json`.
+- **Fixes applied**: Rebuilt `odometer-api:local` and `odometer-web:local` to include `Service Plans` (`/plans`), signed opening/closing counter display, overview 4-step verification/billing strip, collection status indicators, and `/icon.svg`. Fixed unsafe `Origin` URL parsing in `apps/web/app/api/[...path]/route.ts`, removed `WWW-Authenticate: Basic` from JSON `401` responses (preventing headless browser `fetch()` stalls), and added an in-memory operator sign-in prompt when `401` is returned on the public origin.
+- **Final verification**: `docker compose run --rm migrate python -m pytest -v` passed all `14` PostgreSQL/mocked-Stripe tests; Next.js `16.5.1` production build and TypeScript check passed; `python scripts/acceptance.py` passed end-to-end across all seven routes, service enrollment, trust cases, reference run, buyer proof verification, tampering rejection, mobile navigation, and restart persistence; public endpoints rejected anonymous operator POSTs (`401`/`403`) and unsigned webhooks (`400`) with zero secrets leaked.

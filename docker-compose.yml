@@ -56,6 +56,8 @@ services:
     build: ./apps/web
     environment:
       INTERNAL_API_URL: http://api:8000
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      ODO_OPERATOR_PASSWORD: ${ODO_OPERATOR_PASSWORD:-}
       ODO_TOKEN: ${ODO_TOKEN:?Run the local setup script}
     ports: ["127.0.0.1:${ODO_WEB_PORT:-3000}:3000"]
     depends_on:

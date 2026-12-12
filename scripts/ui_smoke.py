@@ -37,6 +37,10 @@ with sync_playwright() as driver:
     visit("","Command centre")
     expect(page.get_by_text("$30.00",exact=True)).to_be_visible()
     if args.screenshot: page.screenshot(path=str(args.screenshot))
+    visit("plans","Service plans")
+    click("Activate CNC Care Pro")
+    expect(page.get_by_role("link",name="Open Machine Studio")).to_be_visible()
+    assert get("dashboard")["enrolled"]
     visit("contract","Service contract")
     visit("machine","Machine studio")
     click("Start spindle")
@@ -89,4 +93,4 @@ with sync_playwright() as driver:
     assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth")
     assert not errors, errors
     browser.close()
-print("PASS: six production routes, CNC controls, seven trust cases, boundary gate, signed reference, buyer proof, tamper rejection and mobile navigation")
+print("PASS: seven production routes, service enrollment, CNC controls, seven trust cases, boundary gate, signed reference, buyer proof, tamper rejection and mobile navigation")

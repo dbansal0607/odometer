@@ -39,6 +39,7 @@ import Machine from "./Machine";
 const nav = [
   { id: "overview", name: "Overview", icon: LayoutDashboard },
   { id: "machine", name: "Machine Studio", icon: Box },
+  { id: "plans", name: "Service Plans", icon: Wallet },
   { id: "contract", name: "Contract Studio", icon: ClipboardList },
   { id: "trust", name: "Trust Playground", icon: ShieldCheck },
   { id: "billing", name: "Billing & Evidence", icon: Layers3 },
@@ -47,6 +48,7 @@ const nav = [
 const title: Record<string, string> = {
   overview: "Command centre",
   machine: "Machine studio",
+  plans: "Service plans",
   contract: "Service contract",
   trust: "Trust playground",
   billing: "Billing & evidence",
@@ -60,6 +62,8 @@ type RecordEntry = {
   previous_hash: string;
 };
 type Dashboard = {
+  enrolled: boolean;
+  opening_counter: number;
   state: string;
   period_id: string;
   contract: string;
@@ -160,7 +164,10 @@ export default function Console({ section }: { section: string }) {
     [mobile, setMobile] = useState(false),
     [seconds, setSeconds] = useState(3600);
   const [anchor, setAnchor] = useState<File | null>(null),
-    [proof, setProof] = useState<File | null>(null);
+    [proof, setProof] = useState<File | null>(null),
+    [operatorAuth, setOperatorAuth] = useState(""),
+    [authPrompt, setAuthPrompt] = useState(false),
+    [operatorPass, setOperatorPass] = useState("");
   const load = useCallback(async () => {
     try {
       const r = await fetch("/api/dashboard", { cache: "no-store" });
@@ -177,17 +184,32 @@ export default function Console({ section }: { section: string }) {
     const id = setInterval(load, 5000);
     return () => clearInterval(id);
   }, [load]);
-  async function act(path: string, body: object = {}, details = false) {
+  async function act(
+    path: string,
+    body: object = {},
+    details = false,
+    authOverride?: string,
+  ) {
     setBusy(true);
     setResult("");
     try {
+      const hdrs: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      const auth = authOverride ?? operatorAuth;
+      if (auth) hdrs.Authorization = auth;
       const r = await fetch("/api/" + path, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: hdrs,
         body: JSON.stringify(body),
       });
       const data = await r.json();
+      if (r.status === 401) {
+        setAuthPrompt(true);
+        throw Error(data.detail || "Operator sign-in required");
+      }
       if (!r.ok) throw Error(data.detail || "Request failed");
+      setAuthPrompt(false);
       if (details) {
         const after: Dashboard = await (await fetch("/api/dashboard")).json();
         setResult(
@@ -301,6 +323,8 @@ export default function Console({ section }: { section: string }) {
         <Badge>{d.state.replaceAll("_", " ")}</Badge>
       </div>
       <Line name="Monthly service" value={money(d.terms.base_cents)} />
+      <Line name="Signed opening counter" value={d.opening_counter.toLocaleString()+" s"}/>
+      <Line name={d.state==="OPEN"?"Latest signed counter":"Signed closing counter"} value={d.verified.toLocaleString()+" s"}/>
       <Line name="Included usage" value={d.terms.included_minutes + " min"} />
       <Line
         name="Additional verified usage"
@@ -329,6 +353,20 @@ export default function Console({ section }: { section: string }) {
           d.stripe.actual_cents === undefined
             ? "—"
             : money(d.stripe.actual_cents)
+        }
+      />
+      <Line
+        name="Collection status"
+        value={
+          d.state === "PAID"
+            ? "Paid · Verified by webhook"
+            : d.state === "FINALIZED"
+              ? "Awaiting buyer payment"
+              : d.state === "DRAFT"
+                ? "Draft reconciled · Ready to finalize"
+                : d.state === "EVIDENCE_VERIFIED"
+                  ? "Evidence frozen · Ready for Stripe"
+                  : d.state.replaceAll("_", " ")
         }
       />
       {d.stripe.reason && <p role="alert">{d.stripe.reason}</p>}
@@ -373,6 +411,7 @@ export default function Console({ section }: { section: string }) {
               className={section === id ? "selected" : ""}
               aria-current={section === id ? "page" : undefined}
               href={id === "overview" ? "/" : "/" + id}
+              onClick={() => setMobile(false)}
             >
               <I size={17} />
               {name}
@@ -380,7 +419,7 @@ export default function Console({ section }: { section: string }) {
           ))}
         </nav>
         <div className="sidefoot">
-          <span className="lightdot" /> Local environment
+          <span className="lightdot" /> Every hour accounted for.
           <small>Simulated machine · USD billing</small>
         </div>
       </aside>
@@ -397,7 +436,7 @@ export default function Console({ section }: { section: string }) {
           <ChevronRight size={14} />
           <b>{nav.find((n) => n.id === section)?.name}</b>
           <div className="headright">
-            <span className="lightdot" /> Local demo
+            <span className="lightdot" /> Demo workspace
           </div>
         </header>
         <article>
@@ -415,9 +454,10 @@ export default function Console({ section }: { section: string }) {
             {
               {
                 overview:
-                  "Machine activity, signed evidence and service revenue for Dubai Precision Works.",
+                  "An invoice you can verify at the machine. Signed spindle time determines the CNC Care Pro service bill for Dubai Precision Works.",
                 machine:
                   "Operate the simulated spindle and publish authenticated counter readings.",
+                plans: "Monitoring and maintenance from Precision CNC India, billed against signed machine hours.",
                 contract:
                   "Illustrative monthly service terms for Dubai Precision Works.",
                 trust:
@@ -437,8 +477,99 @@ export default function Console({ section }: { section: string }) {
           {!d && !err && <p aria-live="polite">Loading machine state…</p>}
           {d && (
             <>
+              {section === "plans" && (
+                <div className="grid">
+                  <section className="panel">
+                    <div className="panelhead">
+                      <h2>CNC Care Pro</h2>
+                      <Badge active={d.enrolled}>
+                        {d.enrolled ? "Active service" : "Available"}
+                      </Badge>
+                    </div>
+                    <p>
+                      Remote spindle monitoring and maintenance from Precision
+                      CNC India for Dubai Precision Works. Verify each invoice
+                      against readings signed by your machine.
+                    </p>
+                    <Line
+                      name="Monthly service"
+                      value={money(d.terms.base_cents)}
+                    />
+                    <Line
+                      name="Included operating minutes"
+                      value={d.terms.included_minutes}
+                    />
+                    <Line
+                      name="Each additional minute"
+                      value={money(d.terms.cents_per_minute)}
+                    />
+                    <div className="actions">
+                      {d.enrolled ? (
+                        <Link className="button primary" href="/machine">
+                          Open Machine Studio
+                        </Link>
+                      ) : (
+                        btn(
+                          "Activate CNC Care Pro",
+                          () =>
+                            act("service/enroll", {
+                              contract_fingerprint: d.contract,
+                            }),
+                          false,
+                          true,
+                        )
+                      )}
+                      <Link className="button" href="/contract">
+                        View contract
+                      </Link>
+                    </div>
+                  </section>
+                  <section className="twin">
+                    <div className="panelhead">
+                      <div className="eyebrow">COVERED EQUIPMENT</div>
+                      <Badge active={d.running}>
+                        {d.running ? "Running" : "Standby"}
+                      </Badge>
+                    </div>
+                    <h2>
+                      CNC-001 <span>/ Vertical mill</span>
+                    </h2>
+                    <Machine running={d.running} />
+                    <div className="twinbar">
+                      <span>
+                        <CircuitBoard size={15} /> GW-001 ·{" "}
+                        {d.connected ? "Connected" : "Disconnected"}
+                      </span>
+                      <Link href="/contract">
+                        Contract terms <ArrowRight size={14} />
+                      </Link>
+                    </div>
+                  </section>
+                </div>
+              )}
               {section === "overview" && (
                 <>
+                  <div className="flow">
+                    <div>
+                      <span>1 · Machine</span>
+                      <strong>Ed25519 signed counter</strong>
+                    </div>
+                    <ArrowRight size={14} />
+                    <div>
+                      <span>2 · Evidence ledger</span>
+                      <strong>SHA-256 chain &amp; replay lock</strong>
+                    </div>
+                    <ArrowRight size={14} />
+                    <div>
+                      <span>3 · Stripe Billing</span>
+                      <strong>Sum meter reconciliation</strong>
+                    </div>
+                    <ArrowRight size={14} />
+                    <div>
+                      <span>4 · Buyer invoice</span>
+                      <strong>Offline proof + hosted pay</strong>
+                    </div>
+                  </div>
                   <div className="stats">
                     <Stat
                       label="Verified usage"
@@ -447,7 +578,11 @@ export default function Console({ section }: { section: string }) {
                       icon={Clock3}
                     />
                     <Stat
-                      label="Projected invoice"
+                      label={
+                        d.state === "OPEN"
+                          ? "Projected invoice"
+                          : "Verified invoice"
+                      }
                       value={money(d.calculation.total_cents)}
                       foot="USD · current period"
                       icon={Wallet}
@@ -467,10 +602,24 @@ export default function Console({ section }: { section: string }) {
                         <Wallet size={19} />
                       </div>
                       <Line name="Customer" value="Dubai Precision Works" />
+                      <Line
+                        name="Service plan"
+                        value={
+                          "CNC Care Pro · " +
+                          (d.enrolled ? "Active" : "Available")
+                        }
+                      />
                       <Line name="Billing period" value={month} />
                       <Line
                         name="Service allowance"
-                        value={d.terms.included_minutes + " min"}
+                        value={
+                          d.terms.included_minutes +
+                          " min (" +
+                          money(d.terms.base_cents) +
+                          " + " +
+                          money(d.terms.cents_per_minute) +
+                          "/min)"
+                        }
                       />
                       <Line
                         name="Period status"
@@ -479,14 +628,25 @@ export default function Console({ section }: { section: string }) {
                       <Line
                         name="Stripe"
                         value={
-                          d.stripe_configured
-                            ? "Sandbox configured"
-                            : "Setup required"
+                          d.stripe.invoice
+                            ? d.state.replaceAll("_", " ") +
+                              " · " +
+                              d.stripe.invoice
+                            : d.stripe_configured
+                              ? "Sandbox configured"
+                              : "Setup required"
                         }
                       />
-                      <Link className="textlink" href="/billing">
-                        View billing & evidence <ArrowRight size={15} />
-                      </Link>
+                      <div className="actions">
+                        <Link className="textlink" href="/billing">
+                          View billing &amp; evidence <ArrowRight size={15} />
+                        </Link>
+                        {!d.enrolled && (
+                          <Link className="textlink" href="/plans">
+                            Activate CNC Care Pro <ArrowRight size={15} />
+                          </Link>
+                        )}
+                      </div>
                     </section>
                   </div>
                   {evidence}
@@ -800,6 +960,41 @@ export default function Console({ section }: { section: string }) {
                     </button>
                   </div>
                   <pre>{result}</pre>
+                  {authPrompt && (
+                    <form
+                      className="authbox"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!operatorPass) return;
+                        setOperatorAuth(
+                          "Basic " + btoa("operator:" + operatorPass),
+                        );
+                        setOperatorPass("");
+                        setAuthPrompt(false);
+                        setResult(
+                          "Operator credentials saved for this browser session. Retry the action, or open Buyer View for public proof verification.",
+                        );
+                      }}
+                    >
+                      <label>
+                        Public operator password (username: operator)
+                        <input
+                          type="password"
+                          value={operatorPass}
+                          onChange={(e) => setOperatorPass(e.target.value)}
+                          placeholder="Enter showcase operator password"
+                        />
+                      </label>
+                      <div className="actions">
+                        <button type="submit" className="primary">
+                          Unlock operator controls
+                        </button>
+                        <Link className="button" href="/buyer">
+                          Open read-only Buyer View
+                        </Link>
+                      </div>
+                    </form>
+                  )}
                 </>
               )}
             </div>
