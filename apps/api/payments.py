@@ -24,6 +24,21 @@ def sandbox(obj):
     return obj
 
 
+def bind_account(api):
+    """Fail closed when a configured key cannot see this run's sandbox resources."""
+    account=api.accounts.retrieve_current().id
+    with db.engine.begin() as c:
+        p=db.period(c,True)
+        s=p["stripe"]
+        if "account" in s:
+            require(s["account"]==account,"SANDBOX_ACCOUNT_CHANGED")
+        if "customer" in s:
+            customer=sandbox(api.customers.retrieve(s["customer"]))
+            require(customer.metadata.get("odometer_period")==p["id"],"CUSTOMER_SCOPE")
+        if "account" not in s:
+            persist(c,p,p["state"],{**s,"account":account})
+
+
 def expected_lines(p):
     calc=p["frozen"]["calculation"]
     lines=[("base",1,p["terms"]["base_cents"])]
@@ -99,6 +114,7 @@ def reserve():
 
 def reconcile():
     api=client()
+    bind_account(api)
     row=reserve()
     if row is None:
         with db.engine.connect() as c: return {"state":db.period(c)["state"]}
@@ -148,6 +164,7 @@ def reconcile():
 
 def finalize():
     api=client()
+    bind_account(api)
     with db.engine.begin() as c:
         p=db.period(c,True)
         s=p["stripe"]

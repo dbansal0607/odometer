@@ -3,12 +3,13 @@ import sys
 sys.path.insert(0,"/srv")
 import time
 import ledger as db
-from payments import client, persist, sandbox
+from payments import bind_account, client, persist, sandbox
 from proof import require
 
 
 def main():
     api=client()
+    bind_account(api)
     with db.engine.begin() as c:
         p=db.period(c,True)
         s=p["stripe"]

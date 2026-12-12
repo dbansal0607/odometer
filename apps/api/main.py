@@ -5,7 +5,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -77,13 +77,16 @@ def dashboard():
     gateway=db.gateway()
     with db.engine.begin() as c:
         p=db.period(c)
-        rows=db.records(c)
-        calc=invoice(rows[-1]["counter_seconds"]-rows[0]["counter_seconds"],p["terms"])
+        first=db.query(c,"SELECT envelope FROM evidence WHERE device='GW-001' ORDER BY seq LIMIT 1").scalar_one()
+        recent=list(db.query(c,"SELECT envelope FROM evidence WHERE device='GW-001' ORDER BY seq DESC LIMIT 8").scalars())
+        latest=recent[0]
+        calc=invoice(latest["counter_seconds"]-first["counter_seconds"],p["terms"])
         return dict(period_id=p["id"],state=p["state"],terms=p["terms"],contract=p["contract"],
                     starts=p["starts"],ends=p["ends"],identity=db.identity(c),calculation=calc,
                     physical=gateway["counter"],clock=gateway["clock"],running=gateway["running"],
-                    connected=gateway["connected"],verified=rows[-1]["counter_seconds"],count=len(rows),
-                    recent=list(reversed(rows[-8:])),stripe=p["stripe"],
+                    connected=gateway["connected"],verified=latest["counter_seconds"],count=latest["sequence"],
+                    opening_counter=first["counter_seconds"],enrolled=bool(db.query(c,"SELECT 1 FROM enrollment WHERE period=:p",p=p["id"]).scalar()),
+                    recent=recent,stripe=p["stripe"],
                     stripe_configured=os.getenv("STRIPE_SECRET_KEY","").startswith(("sk_test_","rk_test_")),
                     incidents=list(db.query(c,"SELECT * FROM incident ORDER BY id DESC LIMIT 12").mappings()),
                     webhook=list(db.query(c,"SELECT * FROM webhook ORDER BY id DESC LIMIT 12").mappings()))
@@ -101,9 +104,23 @@ def machine():
 
 
 @app.get("/api/machines/CNC-001/ledger")
-def ledger():
+def ledger(after:int=Query(default=0,ge=0),limit:int=Query(default=100,ge=1,le=500)):
     with db.engine.connect() as c:
-        return db.records(c)
+        return list(db.query(c,"SELECT envelope FROM evidence WHERE device='GW-001' AND seq>:cursor ORDER BY seq LIMIT :n",cursor=after,n=limit).scalars())
+
+
+class Enrollment(BaseModel):
+    contract_fingerprint: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+@app.post("/api/service/enroll",dependencies=[Depends(operator)])
+def enroll(body: Enrollment):
+    with db.engine.begin() as c:
+        p=db.period(c,True)
+        require(body.contract_fingerprint==p["contract"],"CONTRACT_CHANGED")
+        db.query(c,"INSERT INTO enrollment(period,buyer,contract) VALUES(:p,:buyer,:contract) ON CONFLICT DO NOTHING",
+                 p=p["id"],buyer=p["terms"]["buyer"],contract=p["contract"])
+        return {"state":"CNC Care Pro active","contract":p["contract"],"period":p["id"]}
 
 
 @app.get("/api/contracts")

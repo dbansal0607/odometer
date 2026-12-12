@@ -15,7 +15,7 @@ with engine.begin() as conn:
     raw.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
     raw.execute("GRANT USAGE ON SCHEMA public TO odo_runtime")
     raw.execute("GRANT SELECT ON ALL TABLES IN SCHEMA public TO odo_runtime")
-    raw.execute("GRANT INSERT ON device,contract,evidence,incident,period,outbox,webhook TO odo_runtime")
+    raw.execute("GRANT INSERT ON device,contract,evidence,incident,period,outbox,webhook,enrollment TO odo_runtime")
     raw.execute("GRANT UPDATE(state,stripe,frozen) ON period TO odo_runtime")
     raw.execute("GRANT UPDATE(attempts,first_attempt,retry_after,sent) ON outbox TO odo_runtime")
     raw.execute("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO odo_runtime")

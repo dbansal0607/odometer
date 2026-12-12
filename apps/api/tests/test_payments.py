@@ -35,6 +35,8 @@ def test_stripe_lifecycle_mocked(core,monkeypatch):
     db.reference_run()
     with db.engine.connect() as c: p=db.period(c)
     api=MagicMock()
+    api.accounts.retrieve_current.return_value=obj(id="acct_demo")
+    api.customers.retrieve.return_value=obj(id="cus_demo",livemode=False,metadata={"odometer_period":p["id"]})
     monkeypatch.setattr(pay,"client",lambda:api)
     for resource,name in [(api.customers,"cus_demo"),(api.products,"prod_demo"),(api.billing.meters,"mtr_demo"),(api.invoices,"in_demo"),(api.invoice_items,"ii_demo")]:
         resource.create.return_value=obj(id=name,livemode=False)
@@ -82,3 +84,14 @@ def test_expired_send_held(core):
     with db.engine.begin() as c: db.query(c,"UPDATE outbox SET first_attempt=1,retry_after=0")
     assert pay.reserve() is None
     with db.engine.connect() as c: assert db.period(c)["state"]=="HELD"
+
+
+def test_account_switch_cannot_submit(core,monkeypatch):
+    api=MagicMock()
+    api.accounts.retrieve_current.return_value=obj(id="acct_first")
+    pay.bind_account(api)
+    api.accounts.retrieve_current.return_value=obj(id="acct_second")
+    monkeypatch.setattr(pay,"client",lambda:api)
+    with pytest.raises(InvalidEvidence,match="SANDBOX_ACCOUNT_CHANGED"):
+        pay.reconcile()
+    api.billing.meter_events.create.assert_not_called()
