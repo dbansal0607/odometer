@@ -148,6 +148,21 @@ def simulate(action:str,body:Action):
         if action=="scenario":
             if body.scenario=="reference":
                 return db.reference_run()
+            if body.scenario=="recovery":
+                g=db.gateway()
+                require(g["connected"] and g["clock"]+60<=db.END,"RECOVERY_REQUIRES_OPEN_CONNECTED_PERIOD")
+                require(db.period(lock)["state"]=="OPEN","PERIOD_FROZEN")
+                start=db.snapshot()
+                require(start["outcome"]!="rejected",start["reason"])
+                db.gateway("start")
+                try:
+                    db.gateway("disconnect")
+                    offline=db.gateway("advance",seconds=60)
+                finally:
+                    db.gateway("reconnect")
+                    if not g["running"]: db.gateway("stop")
+                recovered=db.snapshot()
+                return {**recovered,"offline_counter":offline["counter"],"previous_accepted":start["input"]["counter_seconds"]}
             if body.scenario=="invoice-mismatch":
                 from payments import validate_totals
                 p=db.period(lock)
@@ -195,7 +210,10 @@ def billing():
 
 @app.post("/api/billing/verify",dependencies=[Depends(operator)])
 def verify_proof(body:dict):
-    return verify(body["bundle"],body["anchor"])
+    try:
+        return verify(body["bundle"],body["anchor"])
+    except (KeyError,TypeError,IndexError) as exc:
+        raise HTTPException(422,"Malformed proof or checkpoint") from exc
 
 
 @app.post("/api/billing/reconcile",dependencies=[Depends(operator)])

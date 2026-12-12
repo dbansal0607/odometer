@@ -1,0 +1,811 @@
+"use client";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Activity,
+  ArrowDownToLine,
+  ArrowRight,
+  Box,
+  CheckCircle2,
+  ChevronRight,
+  CircleGauge,
+  CircuitBoard,
+  ClipboardList,
+  Clock3,
+  ExternalLink,
+  FileCheck2,
+  FileText,
+  Layers3,
+  LayoutDashboard,
+  Menu,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Square,
+  Unplug,
+  Wallet,
+  Waypoints,
+  X,
+} from "lucide-react";
+import {
+  Area,
+  AreaChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import Machine from "./Machine";
+const nav = [
+  { id: "overview", name: "Overview", icon: LayoutDashboard },
+  { id: "machine", name: "Machine Studio", icon: Box },
+  { id: "contract", name: "Contract Studio", icon: ClipboardList },
+  { id: "trust", name: "Trust Playground", icon: ShieldCheck },
+  { id: "billing", name: "Billing & Evidence", icon: Layers3 },
+  { id: "buyer", name: "Buyer View", icon: FileCheck2 },
+];
+const title: Record<string, string> = {
+  overview: "Command centre",
+  machine: "Machine studio",
+  contract: "Service contract",
+  trust: "Trust playground",
+  billing: "Billing & evidence",
+  buyer: "Buyer invoice",
+};
+type RecordEntry = {
+  sequence: number;
+  observed_at: string;
+  counter_seconds: number;
+  signature: string;
+  previous_hash: string;
+};
+type Dashboard = {
+  state: string;
+  period_id: string;
+  contract: string;
+  terms: {
+    base_cents: number;
+    included_minutes: number;
+    cents_per_minute: number;
+    version: number;
+    max_gap_seconds: number;
+  };
+  identity: { public_key_fingerprint: string };
+  calculation: {
+    minutes: number;
+    total_cents: number;
+    overage_minutes: number;
+    residual_seconds: number;
+  };
+  starts: number;
+  ends: number;
+  clock: number;
+  physical: number;
+  verified: number;
+  running: boolean;
+  connected: boolean;
+  count: number;
+  recent: RecordEntry[];
+  incidents: { id: number; reason: string; blocking: boolean }[];
+  stripe_configured: boolean;
+  stripe: {
+    invoice?: string;
+    aggregated_minutes?: number;
+    actual_cents?: number;
+    hosted_url?: string;
+    reason?: string;
+  };
+  webhook: { id: string; kind: string; result: string }[];
+};
+const money = (n: number) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
+    n / 100,
+  );
+const date = (t: number) =>
+  new Date(t * 1000).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+function Line({ name, value }: { name: string; value: React.ReactNode }) {
+  return (
+    <div className="detail">
+      <span>{name}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+function Badge({
+  children,
+  active = true,
+}: {
+  children: React.ReactNode;
+  active?: boolean;
+}) {
+  return (
+    <span className={"badge " + (active ? "" : "neutral")}>
+      <i />
+      {children}
+    </span>
+  );
+}
+function Stat({
+  label,
+  value,
+  foot,
+  icon: Icon,
+}: {
+  label: string;
+  value: string;
+  foot: string;
+  icon: typeof Clock3;
+}) {
+  return (
+    <div className="stat">
+      <div>
+        <span>{label}</span>
+        <Icon size={16} />
+      </div>
+      <strong>{value}</strong>
+      <small>{foot}</small>
+    </div>
+  );
+}
+export default function Console({ section }: { section: string }) {
+  const [d, setD] = useState<Dashboard>(),
+    [err, setErr] = useState(""),
+    [busy, setBusy] = useState(false),
+    [result, setResult] = useState(""),
+    [mobile, setMobile] = useState(false),
+    [seconds, setSeconds] = useState(3600);
+  const [anchor, setAnchor] = useState<File | null>(null),
+    [proof, setProof] = useState<File | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch("/api/dashboard", { cache: "no-store" });
+      if (!r.ok)
+        throw Error("The API is unavailable. Check the local Docker services.");
+      setD(await r.json());
+      setErr("");
+    } catch (e) {
+      setErr(String(e));
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [load]);
+  async function act(path: string, body: object = {}, details = false) {
+    setBusy(true);
+    setResult("");
+    try {
+      const r = await fetch("/api/" + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await r.json();
+      if (!r.ok) throw Error(data.detail || "Request failed");
+      if (details) {
+        const after: Dashboard = await (await fetch("/api/dashboard")).json();
+        setResult(
+          JSON.stringify(
+            {
+              response: data,
+              before: {
+                minutes: d?.calculation.minutes,
+                cents: d?.calculation.total_cents,
+              },
+              after: {
+                minutes: after.calculation.minutes,
+                cents: after.calculation.total_cents,
+              },
+            },
+            null,
+            2,
+          ),
+        );
+      } else
+        setResult(
+          data.reason ||
+            data.state ||
+            (typeof data.total_cents === "number"
+              ? money(data.total_cents) + " verified"
+              : "Saved"),
+        );
+    } catch (e) {
+      setResult(String(e));
+    } finally {
+      await load();
+      setBusy(false);
+    }
+  }
+  const btn = (
+    label: string,
+    fn: () => void,
+    disabled = false,
+    accent = false,
+  ) => (
+    <button
+      className={accent ? "primary" : ""}
+      disabled={busy || disabled}
+      onClick={fn}
+    >
+      {label}
+    </button>
+  );
+  const month = d
+    ? new Date(d.starts * 1000).toLocaleDateString("en-US", {
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+      })
+    : "…";
+  const art = d && (
+    <section className="twin">
+      <div className="panelhead">
+        <div className="eyebrow">DIGITAL TWIN</div>
+        <Badge active={d.running}>{d.running ? "Running" : "Standby"}</Badge>
+      </div>
+      <h2>
+        CNC-001 <span>/ Vertical mill</span>
+      </h2>
+      <Machine running={d.running} />
+      <div className="twinbar">
+        <span>
+          <CircuitBoard size={15} /> GW-001 ·{" "}
+          {d.connected ? "Connected" : "Disconnected"}
+        </span>
+        {section !== "machine" && (
+          <Link href="/machine">
+            Open studio <ArrowRight size={14} />
+          </Link>
+        )}
+      </div>
+    </section>
+  );
+  const evidence = d && (
+    <section className="panel">
+      <div className="panelhead">
+        <h2>Evidence stream</h2>
+        <span className="mono">{d.count} accepted</span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Sequence</th>
+            <th>Observed · UTC</th>
+            <th>Counter</th>
+            <th>Integrity</th>
+          </tr>
+        </thead>
+        <tbody>
+          {d.recent.map((r) => (
+            <tr key={r.sequence}>
+              <td className="mono">#{String(r.sequence).padStart(4, "0")}</td>
+              <td>{r.observed_at.replace("T", " ").slice(5, 16)}</td>
+              <td>{r.counter_seconds.toLocaleString()} s</td>
+              <td className="ok">Signed</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+  const billing = d && (
+    <section className="panel">
+      <div className="panelhead">
+        <h2>Invoice calculation</h2>
+        <Badge>{d.state.replaceAll("_", " ")}</Badge>
+      </div>
+      <Line name="Monthly service" value={money(d.terms.base_cents)} />
+      <Line name="Included usage" value={d.terms.included_minutes + " min"} />
+      <Line
+        name="Additional verified usage"
+        value={
+          d.calculation.overage_minutes +
+          " min × " +
+          money(d.terms.cents_per_minute)
+        }
+      />
+      <Line name="Expected total" value={money(d.calculation.total_cents)} />
+      <Line
+        name="Stripe meter"
+        value={
+          d.stripe.aggregated_minutes === undefined
+            ? "Awaiting reconciliation"
+            : d.stripe.aggregated_minutes + " min"
+        }
+      />
+      <Line
+        name="Stripe invoice"
+        value={d.stripe.invoice || "Awaiting draft"}
+      />
+      <Line
+        name="Stripe total"
+        value={
+          d.stripe.actual_cents === undefined
+            ? "—"
+            : money(d.stripe.actual_cents)
+        }
+      />
+      {d.stripe.reason && <p role="alert">{d.stripe.reason}</p>}
+      {d.stripe.hosted_url && (
+        <a
+          className="button primary"
+          href={d.stripe.hosted_url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open Stripe invoice <ExternalLink size={14} />
+        </a>
+      )}
+    </section>
+  );
+  return (
+    <div className="shell">
+      <aside className={mobile ? "visible" : ""}>
+        <div className="brand">
+          <CircleGauge size={30} /> Odometer
+          <button
+            className="mobileonly"
+            onClick={() => setMobile(false)}
+            aria-label="Close menu"
+          >
+            <X />
+          </button>
+        </div>
+        <div className="org">
+          <div className="orgicon">
+            <CircuitBoard size={20} />
+          </div>
+          <div>
+            Precision CNC India<small>Manufacturer workspace</small>
+          </div>
+        </div>
+        <div className="navlabel">WORKSPACE</div>
+        <nav>
+          {nav.map(({ id, name, icon: I }) => (
+            <Link
+              key={id}
+              className={section === id ? "selected" : ""}
+              aria-current={section === id ? "page" : undefined}
+              href={id === "overview" ? "/" : "/" + id}
+            >
+              <I size={17} />
+              {name}
+            </Link>
+          ))}
+        </nav>
+        <div className="sidefoot">
+          <span className="lightdot" /> Local environment
+          <small>Simulated machine · USD billing</small>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <button
+            className="mobileonly"
+            onClick={() => setMobile(true)}
+            aria-label="Open menu"
+          >
+            <Menu />
+          </button>
+          <span>Workspace</span>
+          <ChevronRight size={14} />
+          <b>{nav.find((n) => n.id === section)?.name}</b>
+          <div className="headright">
+            <span className="lightdot" /> Local demo
+          </div>
+        </header>
+        <article>
+          <div className="eyebrow">
+            PRECISION CNC INDIA <span>/</span> OPERATIONS
+          </div>
+          <div className="headline">
+            <h1>{title[section]}</h1>
+            <span className="period">
+              <Clock3 size={14} />
+              {month}
+            </span>
+          </div>
+          <p className="intro">
+            {
+              {
+                overview:
+                  "Machine activity, signed evidence and service revenue for Dubai Precision Works.",
+                machine:
+                  "Operate the simulated spindle and publish authenticated counter readings.",
+                contract:
+                  "Illustrative monthly service terms for Dubai Precision Works.",
+                trust:
+                  "Exercise the validation rules and inspect their effect on the invoice.",
+                billing:
+                  "Close the period, reconcile Stripe usage and inspect the invoice proof.",
+                buyer:
+                  "Dubai Precision Works · Monitoring and maintenance statement.",
+              }[section]
+            }
+          </p>
+          {err && (
+            <div role="alert" className="notice">
+              {err} {btn("Retry", load)}
+            </div>
+          )}
+          {!d && !err && <p aria-live="polite">Loading machine state…</p>}
+          {d && (
+            <>
+              {section === "overview" && (
+                <>
+                  <div className="stats">
+                    <Stat
+                      label="Verified usage"
+                      value={d.calculation.minutes + " min"}
+                      foot="Active spindle time"
+                      icon={Clock3}
+                    />
+                    <Stat
+                      label="Projected invoice"
+                      value={money(d.calculation.total_cents)}
+                      foot="USD · current period"
+                      icon={Wallet}
+                    />
+                    <Stat
+                      label="Signed readings"
+                      value={String(d.count)}
+                      foot="Accepted by the evidence ledger"
+                      icon={ShieldCheck}
+                    />
+                  </div>
+                  <div className="grid">
+                    {art}
+                    <section className="panel">
+                      <div className="panelhead">
+                        <h2>Billing overview</h2>
+                        <Wallet size={19} />
+                      </div>
+                      <Line name="Customer" value="Dubai Precision Works" />
+                      <Line name="Billing period" value={month} />
+                      <Line
+                        name="Service allowance"
+                        value={d.terms.included_minutes + " min"}
+                      />
+                      <Line
+                        name="Period status"
+                        value={d.state.replaceAll("_", " ")}
+                      />
+                      <Line
+                        name="Stripe"
+                        value={
+                          d.stripe_configured
+                            ? "Sandbox configured"
+                            : "Setup required"
+                        }
+                      />
+                      <Link className="textlink" href="/billing">
+                        View billing & evidence <ArrowRight size={15} />
+                      </Link>
+                    </section>
+                  </div>
+                  {evidence}
+                  <div className="bottomline">
+                    <Activity size={15} />
+                    {d.incidents.length} recent security events{" "}
+                    <Link href="/trust">Inspect playground →</Link>
+                  </div>
+                </>
+              )}
+              {section === "machine" && (
+                <>
+                  <div className="grid">
+                    {art}
+                    <section className="panel">
+                      <h2>Controller</h2>
+                      <Line name="Virtual date" value={date(d.clock)} />
+                      <Line
+                        name="Lifetime counter"
+                        value={d.physical.toLocaleString() + " s"}
+                      />
+                      <Line
+                        name="Unobserved runtime"
+                        value={d.physical - d.verified + " s"}
+                      />
+                      <div className="actions">
+                        {btn(
+                          d.running ? "Stop spindle" : "Start spindle",
+                          () =>
+                            act("simulator/" + (d.running ? "stop" : "start")),
+                          false,
+                          true,
+                        )}
+                        {btn(d.connected ? "Disconnect" : "Reconnect", () =>
+                          act(
+                            "simulator/" +
+                              (d.connected ? "disconnect" : "reconnect"),
+                          ),
+                        )}
+                      </div>
+                      <label>
+                        Advance virtual time
+                        <select
+                          value={seconds}
+                          onChange={(e) => setSeconds(+e.target.value)}
+                        >
+                          {[35, 60, 600, 3600, 52200, 86400].map((s) => (
+                            <option key={s} value={s}>
+                              {s.toLocaleString()} seconds
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="actions">
+                        {btn("Advance time", () =>
+                          act("simulator/advance", { seconds }),
+                        )}
+                        {btn(
+                          "Emit signed reading",
+                          () => act("simulator/snapshot"),
+                          !d.connected,
+                        )}
+                      </div>
+                    </section>
+                  </div>
+                  <section className="panel">
+                    <h2>Recent cumulative runtime</h2>
+                    <div style={{ height: 160 }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={[...d.recent].reverse()}>
+                          <XAxis dataKey="sequence" />
+                          <YAxis domain={["dataMin", "dataMax"]} width={75} />
+                          <Tooltip />
+                          <Area
+                            dataKey="counter_seconds"
+                            name="Lifetime seconds"
+                            stroke="#138470"
+                            fill="#d8eae2"
+                            isAnimationActive={false}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <Line
+                      name="Last accepted signature"
+                      value={<code>{d.recent[0]?.signature}</code>}
+                    />
+                  </section>
+                  {evidence}
+                </>
+              )}
+              {section === "contract" && (
+                <div className="grid">
+                  <section className="panel">
+                    <div className="panelhead">
+                      <h2>Monitoring & maintenance</h2>
+                      <Badge>Version {d.terms.version}</Badge>
+                    </div>
+                    <Line name="Manufacturer" value="Precision CNC India" />
+                    <Line name="Customer" value="Dubai Precision Works" />
+                    <Line
+                      name="Monthly service fee"
+                      value={money(d.terms.base_cents)}
+                    />
+                    <Line
+                      name="Included minutes"
+                      value={d.terms.included_minutes}
+                    />
+                    <Line
+                      name="Additional minute"
+                      value={money(d.terms.cents_per_minute)}
+                    />
+                    <Line
+                      name="Current projection"
+                      value={money(d.calculation.total_cents)}
+                    />
+                  </section>
+                  <section className="panel">
+                    <h2>Evidence policy</h2>
+                    <p>
+                      Both month boundaries require a signed counter. Within the
+                      period, a verified reading can recover up to{" "}
+                      {d.terms.max_gap_seconds / 3600} hours across a gap.
+                    </p>
+                    <p>
+                      Whole minutes are priced once at close. Remaining seconds
+                      are recorded and waived.
+                    </p>
+                    <h3>Contract fingerprint</h3>
+                    <code>{d.contract}</code>
+                    <h3>Device key fingerprint</h3>
+                    <code>{d.identity.public_key_fingerprint}</code>
+                  </section>
+                </div>
+              )}
+              {section === "trust" && (
+                <>
+                  <section className="panel">
+                    <h2>Validation scenarios</h2>
+                    {[
+                      ["forged", "Unregistered signing key"],
+                      ["replay", "Identical signed replay"],
+                      ["conflict", "Conflicting sequence"],
+                      ["rollback", "Counter rollback"],
+                      ["impossible", "Impossible runtime"],
+                      ["invoice-mismatch", "Invoice amount mismatch"],
+                      ["recovery", "Disconnect and recover one active minute"],
+                    ].map(([key, label]) => (
+                      <div className="detail" key={key}>
+                        <span>{label}</span>
+                        {btn(
+                          "Run check",
+                          () =>
+                            act("simulator/scenario", { scenario: key }, true),
+                          !d.connected && key !== "invoice-mismatch",
+                        )}
+                      </div>
+                    ))}
+                    <div className="detail">
+                      <span>Gateway disconnection and recovery</span>
+                      <Link href="/machine">Machine controls →</Link>
+                    </div>
+                  </section>
+                  <section className="panel">
+                    <h2>Security events</h2>
+                    {!d.incidents.length ? (
+                      <p>No rejected readings recorded.</p>
+                    ) : (
+                      d.incidents.map((i) => (
+                        <Line
+                          key={i.id}
+                          name={"#" + i.id + " · " + i.reason}
+                          value={i.blocking ? "Blocking" : "Logged"}
+                        />
+                      ))
+                    )}
+                  </section>
+                </>
+              )}
+              {["billing", "buyer"].includes(section) && (
+                <>
+                  <div className="grid">
+                    {billing}
+                    <section className="panel">
+                      <h2>Independent verification</h2>
+                      <p>
+                        Retain the opening checkpoint through a trusted channel.
+                        Verify the closed period against that saved file.
+                      </p>
+                      <div className="actions">
+                        <a
+                          download="anchor.json"
+                          className="button"
+                          href="/api/billing/current/anchor"
+                        >
+                          <ArrowDownToLine size={15} /> Save checkpoint
+                        </a>
+                        {d.state !== "OPEN" && (
+                          <a
+                            download="proof.json"
+                            className="button"
+                            href="/api/billing/current/proof"
+                          >
+                            <ArrowDownToLine size={15} /> Download proof
+                          </a>
+                        )}
+                      </div>
+                      <label>
+                        Trusted checkpoint
+                        <input
+                          type="file"
+                          accept=".json"
+                          onChange={(e) =>
+                            setAnchor(e.target.files?.[0] || null)
+                          }
+                        />
+                      </label>
+                      <label>
+                        Invoice proof
+                        <input
+                          type="file"
+                          accept=".json"
+                          onChange={(e) =>
+                            setProof(e.target.files?.[0] || null)
+                          }
+                        />
+                      </label>
+                      {btn(
+                        "Verify files",
+                        async () => {
+                          try {
+                            if (anchor && proof)
+                              await act("billing/verify", {
+                                anchor: JSON.parse(await anchor.text()),
+                                bundle: JSON.parse(await proof.text()),
+                              });
+                          } catch {
+                            setResult("Invalid JSON file");
+                          }
+                        },
+                        !anchor || !proof,
+                      )}
+                    </section>
+                  </div>
+                  {section === "billing" && (
+                    <section className="panel">
+                      <h2>Period controls</h2>
+                      <p>
+                        {d.stripe_configured
+                          ? "Controlled close uses real Stripe sandbox objects."
+                          : "Stripe requires a sandbox key. Local proof and pricing are available."}
+                      </p>
+                      <div className="actions">
+                        {btn(
+                          "Run 870-minute reference",
+                          () =>
+                            act("simulator/scenario", {
+                              scenario: "reference",
+                            }),
+                          d.state !== "OPEN",
+                          true,
+                        )}
+                        {btn(
+                          "Close period",
+                          () => act("billing/close-period"),
+                          d.state !== "OPEN",
+                        )}
+                        {btn(
+                          "Reconcile Stripe",
+                          () => act("billing/reconcile"),
+                          !d.stripe_configured ||
+                            !["EVIDENCE_VERIFIED", "SYNC_PENDING"].includes(
+                              d.state,
+                            ),
+                        )}
+                        {btn(
+                          "Finalize invoice",
+                          () => act("billing/finalize"),
+                          d.state !== "DRAFT",
+                        )}
+                      </div>
+                    </section>
+                  )}
+                  <section className="panel">
+                    <h2>Payment activity</h2>
+                    {d.webhook.length ? (
+                      d.webhook.map((e) => (
+                        <Line key={e.id} name={e.kind} value={e.result} />
+                      ))
+                    ) : (
+                      <p>No authenticated invoice events received.</p>
+                    )}
+                  </section>
+                </>
+              )}
+            </>
+          )}
+          {(result || busy) && (
+            <div className="notice" role="status">
+              {busy ? (
+                "Processing…"
+              ) : (
+                <>
+                  <div className="panelhead">
+                    <b>Action result</b>
+                    <button
+                      onClick={() => setResult("")}
+                      aria-label="Dismiss result"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <pre>{result}</pre>
+                </>
+              )}
+            </div>
+          )}
+        </article>
+      </main>
+    </div>
+  );
+}

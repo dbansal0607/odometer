@@ -1,8 +1,8 @@
 # Odometer build status
 
-**December 11, 2026 · Phase 0 preparation**
+**December 12, 2026 · Local product verified, sandbox collection pending**
 
-Start here when resuming. The deliverables at this checkpoint are the [engineering instructions](AGENTS.md), [architecture decisions](docs/architecture.md) and a [PostgreSQL development service](docker-compose.yml). Product implementation awaits confirmation that the team's build window is open.
+The dated sections below preserve milestone results. The latest local rehearsal covers the operator console, signed evidence, PostgreSQL, billing calculation and independent verifier. See [engineering instructions](AGENTS.md) and [architecture decisions](docs/architecture.md).
 
 ## Workspace and repository
 
@@ -63,3 +63,9 @@ The team confirmed permission for advance development on December 11. The schedu
 Phase 1 push verified at `e19c156444ffe27d74ebb194f8a311305c7561e1`. Implemented the controlled-close route with the official Stripe Python SDK 14.1.0 and its 2025-12-15.clover API version. The outbox retains identifiers, tracks attempts and bounds retries. The worker waits for meter aggregation, validates invoice lines and amounts, then allows explicit finalization. A matching signed webhook and retrieved card payment drive collection status.
 
 The PostgreSQL suite passed 13 tests, including mocked Stripe reconciliation, webhook signatures, idempotency, stale sends and out-of-order events. This is SDK integration with mocked Stripe responses. Sandbox credentials, hosted payment and delivery from an actual Stripe event are externally unverified. Native subscription timing is unqualified. The selected route is manually composed invoicing after a genuine meter reconciliation.
+
+## Phases 3 and 4 · Product and integration rehearsal
+
+Verified the Phase 2 GitHub commit `ca7ce05e85ae37f2c6c7f89442c4accca2693311`. The production Next.js 16.5.1 build and TypeScript check passed. A fresh Compose project passed the Edge browser rehearsal across six routes and seven trust cases. The browser exercised start, stop, signed delivery, disconnected runtime recovery, missing-boundary rejection, the reference bill, file verification, tampering and mobile navigation. A separate verifier process reproduced 4350 cents. The physical counter and frozen invoice survived API and gateway restarts. The test project was removed after verification.
+
+The API now uses a separate PostgreSQL login with limited grants. The gateway signing volume is mounted only by the gateway. The retained local app runs at http://127.0.0.1:3000. The organizer sandbox test key was detected in the ignored environment file. Actual customer-list and meter-list requests succeeded. The webhook signing secret is still empty. No actual payment result has been verified.
